@@ -180,4 +180,4 @@ deploy:
 
 ---
 
-[⬅ Chapitre précédent](08-securite.md) · [Sommaire](../README.md) · [La pratique ➡](../tp/README.md)
+[⬅ Chapitre précédent](08-securite.md) · [Sommaire](../README.md) ·
