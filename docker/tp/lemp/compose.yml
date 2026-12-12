@@ -1,0 +1,85 @@
+# Stack LEMP (Linux, Nginx, MariaDB, PHP) derrière le reverse-proxy Traefik.
+# Toutes les valeurs propres à l'environnement sont dans le fichier .env
+# (copier .env.example en .env, puis adapter).
+
+name: lemp
+
+services:
+  traefik:
+    image: traefik:${TRAEFIK_TAG}
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=lempnet
+      - --entrypoints.web.address=:80
+    ports:
+      - "${HTTP_PORT}:80"          # seul port publié de toute la stack
+    volumes:
+      - /run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      lempnet:
+        ipv4_address: ${LEMPNET_PREFIX}.10
+    restart: unless-stopped
+
+  www:
+    image: nginx:${NGINX_TAG}
+    hostname: www
+    volumes:
+      - ./html:/usr/share/nginx/html:ro
+      - ./conf:/etc/nginx/conf.d:ro
+    networks:
+      lempnet:
+        ipv4_address: ${LEMPNET_PREFIX}.80
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.lemp.rule=Host(`${LEMP_FQDN}`)
+      - traefik.http.routers.lemp.entrypoints=web
+      - traefik.http.services.lemp.loadbalancer.server.port=80
+    depends_on:
+      - php                        # nginx doit pouvoir résoudre "php" au démarrage
+    restart: unless-stopped
+
+  php:
+    image: php:${PHP_TAG}
+    hostname: php
+    volumes:
+      - ./html:/var/www/html:ro
+    networks:
+      lempnet:
+        ipv4_address: ${LEMPNET_PREFIX}.90
+    restart: unless-stopped
+
+  db:
+    image: mariadb:${MARIADB_TAG}
+    hostname: db
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MARIADB_DATABASE: ${DB_NAME}
+    volumes:
+      - db:/var/lib/mysql          # volume : les données survivent aux recréations
+    networks:
+      lempnet:
+        ipv4_address: ${LEMPNET_PREFIX}.100
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 512M
+    restart: unless-stopped
+
+volumes:
+  db:
+
+networks:
+  lempnet:
+    driver_opts:
+      com.docker.network.bridge.name: lempnet0
+    ipam:
+      config:
+        - subnet: ${LEMPNET_PREFIX}.0/${LEMPNET_CIDR}
+          gateway: ${LEMPNET_PREFIX}.254

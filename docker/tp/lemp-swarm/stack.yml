@@ -1,0 +1,92 @@
+# Stack LEMP pour un cluster Docker Swarm.
+# Déploiement : docker stack deploy -c stack.yml lemp
+#
+# Prérequis :
+#   - le secret "db_root_password" créé au préalable (voir README)
+#   - un serveur NFS exportant les répertoires html/ et conf/ (remplacer NFS_SERVER_IP)
+#   - le label "db=true" posé sur le nœud qui hébergera la base
+
+services:
+  traefik:
+    image: traefik:v3
+    command:
+      - --providers.swarm=true
+      - --providers.swarm.exposedbydefault=false
+      - --providers.swarm.network=lemp_lempnet
+      - --entrypoints.web.address=:80
+    ports:
+      - "80:80"
+    volumes:
+      - /run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - lempnet
+    deploy:
+      placement:
+        constraints:
+          - node.role == manager     # Traefik lit l'état du cluster : il doit tourner sur un manager
+
+  www:
+    image: nginx:1.28
+    volumes:
+      - html:/usr/share/nginx/html:ro
+      - conf:/etc/nginx/conf.d:ro
+    networks:
+      - lempnet
+    deploy:
+      replicas: 3                    # service stateless : on peut répliquer librement
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.lemp.rule=Host(`www.lemp.test`)
+        - traefik.http.routers.lemp.entrypoints=web
+        - traefik.http.services.lemp.loadbalancer.server.port=80
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
+
+  php:
+    image: php:8.2-fpm
+    volumes:
+      - html:/var/www/html:ro
+    networks:
+      - lempnet
+    deploy:
+      replicas: 3
+
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/db_root_password
+      MARIADB_DATABASE: app
+    secrets:
+      - db_root_password
+    volumes:
+      - db:/var/lib/mysql
+    networks:
+      - lempnet
+    deploy:
+      replicas: 1                    # service stateful : une seule réplique
+      placement:
+        constraints:
+          - node.labels.db == true   # toujours sur le même nœud, là où sont ses données
+
+volumes:
+  db:
+  html:
+    driver_opts:
+      type: nfs
+      o: addr=NFS_SERVER_IP,vers=4.2,ro
+      device: ":/html"
+  conf:
+    driver_opts:
+      type: nfs
+      o: addr=NFS_SERVER_IP,vers=4.2,ro
+      device: ":/conf"
+
+networks:
+  lempnet:
+    driver: overlay
+
+secrets:
+  db_root_password:
+    external: true
